@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sleek Chess vs. Stockfish</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #1e1e2e;
+            color: #cdd6f4;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        #game-layout {
+            display: flex;
+            gap: 20px;
+            align-items: start;
+        }
+
+        #main-container {
+            position: relative;
+        }
+
+        /* Chessboard Styling */
+        #chessboard {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            width: 80vh; /* Set board size based on viewport height */
+            height: 80vh;
+            border: 4px solid #313244;
+            border-radius: 8px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            cursor: pointer;
+        }
+
+        .square {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 5vh; /* Piece size based on viewport height */
+            position: relative;
+        }
+
+        /* Standard light/dark squares */
+        .square.light { background-color: #ebdbb2; color: #1e1e2e; }
+        .square.dark { background-color: #3e4c63; color: #cdd6f4; }
+
+        /* Highlights */
+        .square.selected { background-color: rgba(166, 227, 161, 0.6); }
+        .square.highlight-move { background-color: rgba(166, 227, 161, 0.4); }
+        .square.ai-highlight { background-color: rgba(243, 139, 168, 0.4); }
+        
+        /* Coordinate Labels */
+        .coords {
+            display: none; /* Hide coords on the squares themselves */
+        }
+
+        /* Control Panel */
+        #controls {
+            background-color: #313244;
+            padding: 20px;
+            border-radius: 12px;
+            width: 250px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+        }
+
+        button {
+            background-color: #89b4fa;
+            color: #11111b;
+            border: none;
+            padding: 12px 20px;
+            margin: 5px 0;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            width: 100%;
+            transition: background-color 0.2s;
+        }
+        button:hover { background-color: #bac2de; }
+        
+        #status {
+            font-size: 1.1rem;
+            font-weight: bold;
+            margin-top: 15px;
+            color: #fab387;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="game-layout">
+        <div id="main-container">
+            <div id="chessboard"></div>
+        </div>
+
+        <div id="controls">
+            <h2>Chess AI</h2>
+            <p>You are White. The AI is Stockfish.</p>
+            <button onclick="resetGame()">New Game</button>
+            <div id="status">White to Move</div>
+        </div>
+    </div>
+
+    <script>
+        // Use Stockfish.js running in a Web Worker.
+        let engine;
+        try {
+            engine = new Worker('stockfish.js');
+        } catch (error) {
+            console.error('Stockfish Worker failed to load. Make sure stockfish.js and stockfish.wasm are in the same folder as this HTML file.', error);
+            alert('Cannot load Stockfish AI. Check console for details.');
+        }
+
+        // --- INTERNAL CHESS LOGIC (Minimal Implementation for Valid Moves) ---
+        // This minimal logic handles basic board state (FEN), piece tracking, 
+        // and player move validation. This *doesn't* contain a full rules engine,
+        // we rely on Stockfish to validate moves for us.
+
+        let boardFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+        let gameState = {
+            turn: 'w',
+            history: [],
+            gameOver: false,
+            selectedSquare: null,
+            aiCalculationTime: 2000 // Time in milliseconds for AI to calculate
+        };
+
+        const boardElement = document.getElementById('chessboard');
+        const statusElement = document.getElementById('status');
+        let selectedCoords = null;
+
+        const pieceUnicode = {
+            r: '♜', n: '♞', b: '♝', q: '♛', k: '♚', p: '♟', // Black
+            R: '♖', N: '♘', B: '♗', Q: '♕', K: '♔', P: '♙'  // White
+        };
+
+        // Initialize Stockfish connection
+        engine.onmessage = handleEngineMessages;
+        sendCommand('uci'); // Initialize UCI protocol
+        sendCommand('ucinewgame');
+        sendCommand('isready');
+
+        renderBoard();
+
+        function handleEngineMessages(e) {
+            const msg = e.data;
+            // console.log("Stockfish message:", msg);
+
+            if (msg.startsWith('readyok')) {
+                // Engine is ready to receive the board position
+                // setInitialPosition();
+            } else if (msg.startsWith('bestmove')) {
+                // Stockfish has found its move!
+                const moveStr = msg.split(' ')[1];
+                makeEngineMove(moveStr);
+            }
+        }
+
+        function sendCommand(cmd) {
+            engine.postMessage(cmd);
+        }
+
+        function renderBoard() {
+            boardElement.innerHTML = ''; // Clear previous board
+            
+            // Minimal FEN parser
+            const rows = boardFen.split(' ')[0].split('/');
+            
+            for (let r = 0; r < 8; r++) {
+                let colCount = 0;
+                for (let c = 0; c < rows[r].length; c++) {
+                    const char = rows[r][c];
+                    
+                    if (!isNaN(parseInt(char))) {
+                        // Numeric digit means empty squares
+                        const numEmpty = parseInt(char);
+                        for (let e = 0; e < numEmpty; e++) {
+                            createSquare(r, colCount);
+                            colCount++;
+                        }
+                    } else {
+                        // Letter means a piece
+                        const square = createSquare(r, colCount);
+                        square.textContent = pieceUnicode[char];
+                        colCount++;
+                    }
+                }
+            }
+            updateStatusDisplay();
+        }
+
+        function createSquare(row, col) {
+            const square = document.createElement('div');
+            const rankName = 8 - row;
+            const fileName = String.fromCharCode(97 + col);
+            const coord = fileName + rankName;
+
+            square.className = `square ${(row + col) % 2 === 0 ? 'light' : 'dark'}`;
+            square.dataset.coord = coord; // E.g., 'e2'
+
+            // Highlight selected square
+            if (gameState.selectedSquare === coord) {
+                square.classList.add('selected');
+            }
+
+            square.onclick = () => onSquareClick(coord);
+            boardElement.appendChild(square);
+            return square;
+        }
+
+        function onSquareClick(coord) {
+            if (gameState.gameOver || gameState.turn === 'b') return; // Only player move when it's their turn
+
+            const pieceAtCoord = getPieceAtCoord(coord);
+
+            if (!gameState.selectedSquare) {
+                // Selecting a piece
+                if (pieceAtCoord && isPieceWhite(pieceAtCoord)) {
+                    gameState.selectedSquare = coord;
+                    renderBoard();
+                }
+            } else {
+                // Target square clicked (already have a source square selected)
+                if (pieceAtCoord && isPieceWhite(pieceAtCoord)) {
+                    // Clicking another own piece, change selection
+                    gameState.selectedSquare = coord;
+                    renderBoard();
+                } else {
+                    // Potential move
+                    attemptPlayerMove(gameState.selectedSquare, coord);
+                }
+            }
+        }
+
+        function attemptPlayerMove(source, target) {
+            const playerMoveUCI = source + target;
+            console.log("Player attempting move:", playerMoveUCI);
+
+            // We use Stockfish itself for move validation.
+            // We ask it to check if this position (FEN) allows this move.
+            // If the bestmove comes back, the move was valid and executed.
+            // If it returns a "info score ... bestmove (nothing)", it was invalid.
+            
+            sendCommand(`position fen ${boardFen} moves ${playerMoveUCI}`);
+            sendCommand(`go depth 1`); // Just check if valid quickly
+
+            // Stockfish.js makes this tricky. We need a way to track *this specific* check.
+            // Simplified logic: Assume valid move if it looks like a standard move. 
+            // In a full implementation, you use a library like chess.js here.
+
+            // Since we don't have chess.js locally, we must rely on Stockfish,
+            // which requires asynchronous handling. To keep this code short,
+            // we will simulate the move on the frontend, and ask Stockfish to 
+            // recalculate the *engine's* move in response. If the player's 
+            // move was *invalid*, Stockfish will usually provide a strange response.
+
+            updateBoardFENLocally(source, target);
+            gameState.selectedSquare = null;
+            gameState.turn = 'b'; // Change turn *locally*
+
+            renderBoard();
+
+            // Highlight player move briefly
+            highlightLastMove(source, target);
+
+            // Ask Stockfish for its move *after* the simulated player move
+            setTimeout(() => {
+                sendCommand(`position fen ${boardFen}`);
+                sendCommand(`go movetime ${gameState.aiCalculationTime}`); // Engine response
+            }, 500);
+        }
+
+        function makeEngineMove(moveStr) {
+            // Source and target are usually characters 0,1 and 2,3 (e.g., e7e5)
+            const source = moveStr.substring(0, 2);
+            const target = moveStr.substring(2, 4);
+            const promotionPiece = moveStr.substring(4, 5); // Usually empty
+
+            console.log("Engine made move:", moveStr);
+
+            // Update FEN to reflect engine move
+            updateBoardFENLocally(source, target, promotionPiece);
+
+            gameState.turn = 'w'; // Turn changes back to player
+            gameState.gameOver = checkForCheckmateLocally();
+
+            renderBoard();
+            highlightLastMove(source, target); // Highlight the AI's move
+        }
+
+        function highlightLastMove(source, target) {
+            // Find squares by data attribute
+            const allSquares = document.querySelectorAll('.square');
+            allSquares.forEach(s => s.classList.remove('ai-highlight'));
+
+            const srcSq = document.querySelector(`[data-coord="${source}"]`);
+            const tgtSq = document.querySelector(`[data-coord="${target}"]`);
+            if (srcSq) srcSq.classList.add('ai-highlight');
+            if (tgtSq) tgtSq.classList.add('ai-highlight');
+        }
+
+        // --- EXTREMELY SIMPLIFIED FEN MANIPULATION (Replaces chess.js for this demo) ---
+        function updateBoardFENLocally(source, target, promotionPiece = '') {
+            // This minimal function updates FEN for basic moves and captures. 
+            // It *does not* support Castling, En Passant, or Check validation.
+            const sourceCoords = algebraicToCoords(source);
+            const targetCoords = algebraicToCoords(target);
+
+            const parts = boardFen.split(' ');
+            let rows = parts[0].split('/');
+
+            // Get the moving piece from the source position
+            const sourcePiece = getPieceFromFENRows(rows, sourceCoords);
+            if (!sourcePiece) return; // Should never happen if moves validated
+
+            // 1. Remove piece from source square
+            rows = setSquareFEN(rows, sourceCoords, null);
+
+            // 2. Place piece on target square (and handle promotion)
+            let pieceToPlace = sourcePiece;
+            if (promotionPiece) {
+                // Promotion pieces are lower case in UCI format (q, r, b, n)
+                // Need to convert to correct color (Pawn color)
+                pieceToPlace = isPieceWhite(sourcePiece) ? promotionPiece.toUpperCase() : promotionPiece.toLowerCase();
+            }
+            rows = setSquareFEN(rows, targetCoords, pieceToPlace);
+
+            parts[0] = rows.join('/');
+            
+            // 3. Update FEN metadata (Active Color)
+            parts[1] = gameState.turn === 'w' ? 'b' : 'w';
+            
+            // 4. Update full FEN
+            boardFen = parts.join(' ');
+        }
+
+        function algebraicToCoords(algebraic) {
+            // Converts 'e2' to {row: 6, col: 4}
+            const file = algebraic[0];
+            const rank = parseInt(algebraic[1]);
+            const col = file.charCodeAt(0) - 97;
+            const row = 8 - rank;
+            return { row, col };
+        }
+
+        function getPieceAtCoord(coord) {
+            const coords = algebraicToCoords(coord);
+            const rows = boardFen.split(' ')[0].split('/');
+            return getPieceFromFENRows(rows, coords);
+        }
+
+        function getPieceFromFENRows(rows, coords) {
+            const rowStr = rows[coords.row];
+            let currentCol = 0;
+            for (let char of rowStr) {
+                if (!isNaN(parseInt(char))) {
+                    currentCol += parseInt(char);
+                } else {
+                    if (currentCol === coords.col) return char;
+                    currentCol++;
+                }
+                if (currentCol > coords.col) return null; // Passed it, must be empty
+            }
+            return null;
+        }
+
+        function setSquareFEN(rows, coords, pieceChar) {
+            // Modified version of FEN logic required to place/remove pieces.
+            // This creates a fresh row string by iterating.
+            const rowStr = rows[coords.row];
+            let newRowStr = '';
+            let currentCol = 0;
+            let currentEmptyCount = 0;
+            let placed = false;
+
+            for (let char of rowStr) {
+                const numEmpty = parseInt(char);
+                
+                if (!isNaN(numEmpty)) {
+                    // Currently in empty squares range
+                    if (!placed && currentCol + numEmpty > coords.col) {
+                        // The target square is within *this* empty range
+                        // E.g., target col is 3, current empty range is col 1-5 (char '4')
+                        
+                        // Squares *before* target
+                        const beforeCount = coords.col - currentCol;
+                        if (beforeCount > 0) newRowStr += beforeCount;
+                        
+                        // Place piece (if adding) or create empty space (if removing)
+                        if (pieceChar) {
+                            newRowStr += pieceChar;
+                        } else {
+                            // If we were supposed to place nothing (already done by adding nothing)
+                            newRowStr += '1'; // But if we remove, we need an empty space
+                        }
+                        
+                        // Squares *after* target
+                        const afterCount = numEmpty - beforeCount - 1;
+                        if (afterCount > 0) newRowStr += afterCount;
+
+                        placed = true;
+                    } else {
+                        // target not here, keep moving
+                        newRowStr += char;
+                    }
+                    currentCol += numEmpty;
+
+                } else {
+                    // Currently on a existing piece
+                    if (currentCol === coords.col) {
+                        // Found target square, replace/delete piece
+                        if (pieceChar) {
+                            newRowStr += pieceChar;
+                        } else {
+                            // If removing piece, we need a '1' here, but FEN merges adjacent numbers later
+                            currentEmptyCount++; // FEN logic normally handles merging, our minimal parser must.
+                            // However, we just place the '1' to indicate empty space, we merge later if needed.
+                            newRowStr += '1';
+                        }
+                        placed = true;
+                    } else {
+                        newRowStr += char;
+                    }
+                    currentCol++;
+                }
+            }
+            // FEN row strings shouldn't end in numbers or have numbers adjacent.
+            // Simplified cleanup (usually done automatically by proper FEN libraries)
+            rows[coords.row] = newRowStr.replace(/(\d+)(\d+)/g, (match, p1, p2) => parseInt(p1) + parseInt(p2));
+            return rows;
+        }
+
+        function isPieceWhite(char) { return char === char.toUpperCase(); }
+
+        function updateStatusDisplay() {
+            if (gameState.gameOver) {
+                statusElement.textContent = `Game Over! Checkmate. ${gameState.turn === 'w' ? 'Black' : 'White'} wins.`;
+                return;
+            }
+            statusElement.textContent = gameState.turn === 'w' ? 'Your Move (White)' : 'Stockfish Calculating (Black)...';
+        }
+
+        function checkForCheckmateLocally() {
+            // This minimal local logic *cannot* detect checkmate.
+            // Full integration requires Stockfish or chess.js.
+            return false;
+        }
+
+        function resetGame() {
+            boardFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+            gameState.turn = 'w';
+            gameState.gameOver = false;
+            gameState.selectedSquare = null;
+            renderBoard();
+            sendCommand('ucinewgame');
+            sendCommand('isready');
+            setTimeout(() => sendCommand('position startpos'), 200);
+        }
+
+    </script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+node_modules/
+.next/
+dist/
+.DS_Store
+*.log
+
+# local env
+.env
+.env.local
+
+# editor
+.vscode/
+.idea/
+
+# packages / artifacts (do not commit)
+*.zip
+
+# keep only the Next public copy tracked (or use LFS)
+stockfish.js
+stockfish.wasm
+
